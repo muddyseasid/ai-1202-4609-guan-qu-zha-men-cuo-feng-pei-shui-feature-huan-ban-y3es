@@ -22,6 +22,9 @@
 | `hyd_telemetry_feed` | 双时点（采样/到达）遥测与实验观测流水 | 索引 `(sluice_id, hyd_sampled_at)` |
 | `hyd_issued_receipts` | 已签发回执与四维世代摘要台账 | `PRIMARY KEY (hyd_receipt_id)` |
 | `hyd_runtime_state` | 授权凭据、Schema 版本与熔断开关状态 | `PRIMARY KEY (hyd_state_key)` |
+| `hyd_borrow_orders` | M8 应急借水单台账（申请单号即幂等键，含推荐闸门行与实际供水量） | `PRIMARY KEY (hyd_application_id)`，`UNIQUE (hyd_order_id)` |
+| `hyd_borrow_quota` | 邻渠下一班轮灌可出借配额（水量 m3/h + 最多闸口数） | `PRIMARY KEY (hyd_canal_branch, hyd_shift_id)` |
+| `hyd_borrow_reservations` | 借水对邻渠配额的占用明细（重试不重复占用） | `PRIMARY KEY (hyd_reservation_id)`，`UNIQUE (hyd_application_id, sluice_id)` |
 
 ## 3. HTTP API 端点与状态码
 
@@ -36,6 +39,10 @@
 - `POST /api/v1/restrictions` / `POST /api/v1/grants` / `POST /api/v1/telemetry` → `200 OK`：分别推进 `restriction` / `telemetry` 世代。
 - `GET /api/v1/receipts/<receipt_id>` → `200 OK`（有效） / `409 Conflict`（世代已漂移） / `404 Not Found`。
 - `POST /api/v1/receipts/<receipt_id>/feedback` → `200 OK` / `409 Conflict`（陈旧回执拦截）。
+- `POST /api/v1/borrow/orders`（别名 `POST /api/v1/borrow-orders`、`/api/v1/emergency-borrow`、`/api/v1/water-borrow/orders`）→ `200 OK`：东干渠清淤停水时复用 `/api/v1/sluices` 推荐链路签发应急借水单；请求体以 `application_id` 为幂等键，同一申请超时重试返回原单且不重复占用邻渠配额。响应含 `status`（`HOME_PLAN` / `ISSUED` / `PARTIAL` / `NO_SUPPLY`）、`outcome_code`、`recommended_gates`（推荐闸门与各自能力/分配水量）、`actual_supply_m3h`、`quota_snapshot` 与 `reservations`。
+- `GET /api/v1/borrow/orders` / `GET /api/v1/borrow/orders/<application_id>`（含短路径别名）→ `200 OK` / `404 Not Found`（单号不存在）。
+- `POST /api/v1/borrow/quotas` / `GET /api/v1/borrow/quotas` → `200 OK`：登记或查询邻渠按轮灌班次的可出借水量配额与闸口数，占用量由 `hyd_borrow_reservations` 实时汇总。
+- 借水分配业务规则：本渠可见闸门能力合计可补足 `gap_m3h` 时只签 `HOME_PLAN`（不占用邻渠配额）；不足部分按推荐排名向邻渠逐闸分配并受配额约束；邻渠配额不足时单据降级为 `PARTIAL`，`actual_supply_m3h` 等于配额约束下实际能供水量。
 
 ## 4. CLI 子命令约定
 
@@ -44,3 +51,4 @@
 - `python3 -m hydrogate plan-sluices --query "..." [--at ...] [--zone ...]`：执行单次查询并输出结构化 JSON。
 - `python3 -m hydrogate demo-dirty`：一键演示脏查询退化、零结果轨迹与坏行隔离。
 - `python3 -m hydrogate stage / publish / restore / verify-receipt / feedback`：直接从终端验证目录发布、回滚与回执防漂移。
+- `python3 -m hydrogate borrow --application-id <申请单号> --gap <缺口 m3/h> [--home-canal 东干渠] [--at ...] [--quota 南支渠:200:1] [--quota 西支渠:260:1]`：签发应急借水单；同一 `--application-id` 重试幂等；`--list-orders` / `--list-quotas` 回读台账。

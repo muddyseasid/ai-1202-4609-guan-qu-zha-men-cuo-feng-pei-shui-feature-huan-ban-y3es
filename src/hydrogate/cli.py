@@ -93,6 +93,24 @@ def build_hyd_parser() -> argparse.ArgumentParser:
     p_fb.add_argument("--note", default="cli_confirmed", help="反馈备注")
     p_fb.add_argument("--at", default="2026-12-02T11:15:00Z", help="反馈时间戳")
 
+    p_borrow = sub.add_parser("borrow", help="东干渠清淤停水时从配水推荐接口签发应急借水单")
+    p_borrow.add_argument("--application-id", default="", help="借水申请单号（幂等键；重试必须相同）")
+    p_borrow.add_argument("--home-canal", default="东干渠", help="本渠分区名（默认 东干渠）")
+    p_borrow.add_argument("--gap", type=float, default=None, help="当下缺口流量（标准单位 m3/h，签发时必填）")
+    p_borrow.add_argument("--at", default="2026-12-02T10:00:00Z", help="评估时间戳（ISO-8601 UTC）")
+    p_borrow.add_argument("--query", default="", help="配水推荐查询文本（默认按本渠生成）")
+    p_borrow.add_argument("--shift", default="", help="邻渠下一班轮灌班次标识")
+    p_borrow.add_argument("--user-id", default=None, help="调度工程师授权用户标识")
+    p_borrow.add_argument(
+        "--quota",
+        action="append",
+        default=[],
+        help="邻渠可出借配额，格式 渠名:水量m3h[:最多闸口数]，可多次传入",
+    )
+    p_borrow.add_argument("--quotas-json", default=None, help="邻渠配额列表 JSON 文件路径")
+    p_borrow.add_argument("--list-orders", action="store_true", help="只列出最近借水单")
+    p_borrow.add_argument("--list-quotas", action="store_true", help="只列出邻渠配额台账")
+
     return parser
 
 
@@ -214,6 +232,47 @@ def run_hyd_cli(argv: Optional[Sequence[str]] = None) -> int:
 
         if ns.command == "feedback":
             _print_hyd_json(pipe.submit_hyd_feedback(ns.receipt_id, ns.note, ns.at))
+            return 0
+
+        if ns.command == "borrow":
+            if ns.list_orders:
+                _print_hyd_json({"orders": pipe.list_hyd_borrow_orders(20)})
+                return 0
+            if ns.list_quotas:
+                _print_hyd_json({"quotas": pipe.list_hyd_borrow_quotas()})
+                return 0
+            if ns.gap is None:
+                raise ValueError("HYD_INVALID_GAP: borrow 签发需要 --gap <m3/h>（或使用 --list-quotas/--list-orders）")
+            borrow_quotas = []
+            if ns.quotas_json:
+                quota_data = json.loads(Path(ns.quotas_json).read_text(encoding="utf-8"))
+                if isinstance(quota_data, dict):
+                    quota_data = quota_data.get("quotas", [])
+                borrow_quotas.extend(q for q in quota_data if isinstance(q, dict))
+            for spec in ns.quota:
+                sep = "=" if "=" in spec else ":"
+                canal, rest = spec.split(sep, 1)
+                parts = rest.split(":")
+                quota_row: Dict[str, Any] = {
+                    "canal_branch": canal.strip(),
+                    "lendable_volume_m3h": float(parts[0]),
+                }
+                if len(parts) >= 2 and str(parts[1]).strip():
+                    quota_row["max_gates"] = int(parts[1])
+                if ns.shift:
+                    quota_row["shift_id"] = ns.shift
+                borrow_quotas.append(quota_row)
+            borrow_payload: Dict[str, Any] = {
+                "application_id": ns.application_id,
+                "home_canal": ns.home_canal,
+                "gap_m3h": ns.gap,
+                "at": ns.at,
+                "query": ns.query,
+                "shift_id": ns.shift,
+                "user_id": ns.user_id,
+                "quotas": borrow_quotas,
+            }
+            _print_hyd_json(pipe.issue_hyd_borrow_order(borrow_payload))
             return 0
 
         return 2

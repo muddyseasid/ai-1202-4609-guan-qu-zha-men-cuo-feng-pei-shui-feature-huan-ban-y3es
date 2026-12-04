@@ -3,6 +3,12 @@
 from hydrogate.db_store import IrrigationLedger, resolve_hyd_db_path
 from hydrogate.pipeline import SluicePlanPipeline
 from hydrogate.seed_loader import load_hyd_baseline_seed, load_hyd_dirty_bundle
+from hydrogate.emergency_borrow import (
+    EmergencyBorrowError,
+    EmergencyBorrowOrder,
+    EmergencyBorrowService,
+    hyd_plan_borrow_order,
+)
 
 PACKAGE_NAME = "hydrogate"
 SERVICE_TITLE = "灌区闸门错峰配水特征换版"
@@ -42,6 +48,10 @@ __all__ = [
     "ZONE_FIELD",
     "IrrigationLedger",
     "SluicePlanPipeline",
+    "EmergencyBorrowService",
+    "EmergencyBorrowOrder",
+    "EmergencyBorrowError",
+    "hyd_plan_borrow_order",
     "describe_hyd_package",
     "load_hyd_baseline_seed",
     "load_hyd_dirty_bundle",

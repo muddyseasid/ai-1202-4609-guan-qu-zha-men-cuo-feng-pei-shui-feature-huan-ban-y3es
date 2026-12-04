@@ -16,6 +16,7 @@
 | M5 | 流量特征换版与兜底 | 精确换算 v1(L/s) 与 v2(m3/h) 流量特征，用 Welford 标准化并提供目录兜底。 | `src/hydrogate/flow_feature_bridge/contracts.py`, `src/hydrogate/flow_feature_bridge/unit_adapter.py`, `src/hydrogate/flow_feature_bridge/service.py` | `tests/test_flow_feature_bridge.py` |
 | M6 | 错峰配水综合打分 | 基于换版兼容特征与峰值削减收益排序推荐闸口。 | `src/hydrogate/irrigation_scorer/contracts.py`, `src/hydrogate/irrigation_scorer/peak_shaving.py`, `src/hydrogate/irrigation_scorer/service.py` | `tests/test_irrigation_scorer.py` |
 | M7 | 配水凭据与特征版本锁 | 绑定特征 schema 版本号与目录世代，换版后拒绝陈旧缓存。 | `src/hydrogate/dispatch_voucher/contracts.py`, `src/hydrogate/dispatch_voucher/water_receipt.py`, `src/hydrogate/dispatch_voucher/service.py` | `tests/test_dispatch_voucher.py` |
+| M8 | 应急借水单（清淤停水跨渠借水） | 复用 M1-M7 配水推荐接口签发借水单；本渠优先、邻渠配额约束、不足降级为实际供水量；申请单号幂等重试且不重复占用邻渠配额。 | `src/hydrogate/emergency_borrow/contracts.py`, `src/hydrogate/emergency_borrow/planner.py`, `src/hydrogate/emergency_borrow/service.py`, `src/hydrogate/emergency_borrow/schema.py` | `tests/test_emergency_borrow.py` |
 
 ## 深度陷阱登记表
 
@@ -33,3 +34,7 @@
 | TRAP-43 | 禁售/停权规则独立于目录快照持久化，目录回滚至旧世代后不会复活已禁售项 | `src/hydrogate/water_right_gate/service.py` | `tests/test_water_right_gate.py::TestSluiceGateRestriction::test_restriction_survives_catalog_restore` |
 | TRAP-50 | 监测实验分组流量配比偏斜（SRM）及异常失败率，超阈值立即触发护栏告警与熔断 | `src/hydrogate/flow_feature_bridge/unit_adapter.py` | `tests/test_flow_feature_bridge.py::TestSluiceGateTelemetry::test_srm_guardrail_breach_detection` |
 | TRAP-54 | 脏查询、空白字符或过期凭据进入请求链时优雅退化并返回清晰可观测状态，不崩溃 | `src/hydrogate/canal_intent/service.py` | `tests/test_canal_intent.py::TestSluiceGateLexicon::test_dirty_query_graceful_degradation` |
+| TRAP-56 | 东干渠清淤停水缺口先由本渠可见闸门（换版后标准流量合计）补足；本渠能力够时只签本渠方案，邻渠配额零占用，清淤闭锁闸 HYD-904 被 M3 拦截不进单 | `src/hydrogate/emergency_borrow/planner.py` | `tests/test_emergency_borrow.py::TestEmergencyBorrowService::test_home_plan_signed_when_own_gates_cover_gap` |
+| TRAP-57 | 邻渠可出借水量配额与闸口数配额双重约束；配额不够时借水单不报错而是降级 `PARTIAL`，`actual_supply_m3h` 等于配额削峰后实际能给的水量 | `src/hydrogate/emergency_borrow/planner.py` | `tests/test_emergency_borrow.py::TestEmergencyBorrowService::test_neighbor_quota_shortfall_degrades_to_actual_amount` |
+| TRAP-58 | 提交超时后以同一 `application_id` 重试：借水单主键幂等回读，`hyd_borrow_reservations` 对 `(application_id, sluice_id)` 唯一，配额占用只发生一次，重开数据库后占用仍可汇总 | `src/hydrogate/emergency_borrow/service.py` | `tests/test_emergency_borrow.py::TestEmergencyBorrowService::test_retry_same_application_is_idempotent` |
+| TRAP-59 | 邻渠配额按 `(canal_branch, shift_id)` 分班次台账，占用量由预留明细实时 SUM/COUNT 聚合；不同申请累加、同申请重试不重复，单连接重开后状态完整 | `src/hydrogate/emergency_borrow/service.py` | `tests/test_emergency_borrow.py::TestEmergencyBorrowService::test_order_and_quota_occupancy_survive_reopen` |

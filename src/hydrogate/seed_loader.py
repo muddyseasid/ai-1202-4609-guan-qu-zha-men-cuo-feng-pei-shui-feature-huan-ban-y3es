@@ -58,6 +58,9 @@ def load_hyd_baseline_seed(
                 "hyd_telemetry_feed",
                 "hyd_issued_receipts",
                 "hyd_runtime_state",
+                "hyd_borrow_reservations",
+                "hyd_borrow_orders",
+                "hyd_borrow_quota",
             ):
                 conn.execute(f"DELETE FROM {tbl}")
             for slot in ("lexicon", "catalog", "restriction", "telemetry"):
@@ -171,6 +174,27 @@ def load_hyd_baseline_seed(
                 ),
             )
 
+        # M8 邻渠下一班轮灌可出借配额（水量 m3/h 与最多可出借闸口数）。
+        borrow_quota_count = 0
+        for bq in payload.get("borrow_quotas", []):
+            canal = str(bq.get("canal_branch", bq.get("canal", ""))).strip()
+            if not canal:
+                continue
+            conn.execute(
+                "INSERT OR REPLACE INTO hyd_borrow_quota "
+                "(hyd_canal_branch, hyd_shift_id, hyd_lendable_volume, hyd_max_gates, hyd_note, "
+                "hyd_quota_source, hyd_updated_at) VALUES (?, ?, ?, ?, ?, 'seed', ?)",
+                (
+                    canal,
+                    str(bq.get("shift_id", "")),
+                    float(bq.get("lendable_volume_m3h", bq.get("quota_m3h", 0.0))),
+                    int(bq.get("max_gates", bq.get("max_lendable_gates", 0))),
+                    str(bq.get("note", "")),
+                    str(bq.get("updated_at", init_at)),
+                ),
+            )
+            borrow_quota_count += 1
+
         conn.execute(
             "INSERT OR REPLACE INTO hyd_runtime_state (hyd_state_key, hyd_state_json, hyd_updated_at) VALUES (?, ?, ?)",
             ("hyd_telemetry_schema", "v2", init_at),
@@ -183,4 +207,5 @@ def load_hyd_baseline_seed(
         "restriction_count": len(payload.get("restrictions", [])),
         "telemetry_count": len(payload.get("telemetry", [])),
         "grant_count": len(payload.get("grants", [])),
+        "borrow_quota_count": borrow_quota_count,
     }

@@ -131,6 +131,22 @@
       "suspended": true
     }
   ],
+  "borrow_quotas": [
+    {
+      "canal_branch": "南支渠",
+      "shift_id": "next-rotation-20261203",
+      "lendable_volume_m3h": 200.0,
+      "max_gates": 1,
+      "note": "南支渠下一班轮灌保留一口可用闸后，应急可出借配额 200 m3/h、至多 1 闸"
+    },
+    {
+      "canal_branch": "西支渠",
+      "shift_id": "next-rotation-20261203",
+      "lendable_volume_m3h": 260.0,
+      "max_gates": 1,
+      "note": "西支渠下一班轮灌保留闸口后，应急可出借配额 260 m3/h、至多 1 闸"
+    }
+  ],
   "telemetry": [
     {
       "item_id": "HYD-901",

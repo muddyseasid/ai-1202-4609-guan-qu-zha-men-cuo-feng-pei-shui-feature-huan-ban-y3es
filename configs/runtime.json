@@ -63,6 +63,12 @@
       "package": "dispatch_voucher",
       "title": "配水凭据与特征版本锁",
       "entry": "receipt/feedback"
+    },
+    {
+      "id": "M8",
+      "package": "emergency_borrow",
+      "title": "应急借水单（清淤停水跨渠借水与配额幂等）",
+      "entry": "borrow/orders"
     }
   ]
 }

@@ -19,6 +19,7 @@
 - **M5 `flow_feature_bridge`（流量特征换版与兜底）**：精确换算 v1(L/s) 与 v2(m3/h) 流量特征，用 Welford 标准化并提供目录兜底。
 - **M6 `irrigation_scorer`（错峰配水综合打分）**：基于换版兼容特征与峰值削减收益排序推荐闸口。
 - **M7 `dispatch_voucher`（配水凭据与特征版本锁）**：绑定特征 schema 版本号与目录世代，换版后拒绝陈旧缓存。
+- **M8 `emergency_borrow`（应急借水单）**：清淤停水时从配水推荐接口签发借水单，本渠优先、邻渠配额约束与不足降级，申请单号幂等重试不重复占用配额。
 
 ## 快速开始
 
@@ -33,6 +34,31 @@ PYTHONPATH=src python3 -m hydrogate demo-dirty
 
 # 3. 启动 HTTP 服务（默认端口 18248）
 PYTHONPATH=src python3 -m hydrogate serve --host 0.0.0.0 --port 18248
+```
+
+## 应急借水单（M8）
+
+东干渠清淤停水（基线中 `HYD-904` 带 `CANAL_DREDGING_SHUTOFF` 禁启约束）时，
+借水单复用 M1-M7 配水推荐接口签发：本渠可用闸门能补足缺口时只签本渠方案
+（`HOME_PLAN`，不占用邻渠配额）；不足部分按推荐排名向邻渠借水，邻渠配额
+（水量 m3/h 与闸口数，按轮灌班次台账）不够时单据降级为 `PARTIAL`，
+`actual_supply_m3h` 为配额约束下实际能供水量；同一 `application_id` 超时
+重试返回同一张单，配额占用明细以 `(application_id, sluice_id)` 唯一约束去重。
+
+```bash
+# 签发（同一 --application-id 重试幂等）
+PYTHONPATH=src python3 -m hydrogate borrow --application-id JSD-20261204-001 \
+  --gap 1000 --at "2026-12-02T10:00:00Z" \
+  --quota "南支渠:200:1" --quota "西支渠:260:1"
+PYTHONPATH=src python3 -m hydrogate borrow --list-quotas
+```
+
+```bash
+curl -s -X POST http://127.0.0.1:18248/api/v1/borrow/orders \
+  -H 'Content-Type: application/json' \
+  -d '{"application_id":"JSD-20261204-001","gap_m3h":5000,"at":"2026-12-02T10:00:00Z",
+       "quotas":[{"canal_branch":"南支渠","lendable_volume_m3h":200,"max_gates":1},
+                 {"canal_branch":"西支渠","lendable_volume_m3h":260,"max_gates":1}]}'
 ```
 
 ## 运行测试

@@ -7,6 +7,8 @@ import sqlite3
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 
+from hydrogate.emergency_borrow.schema import HYD_BORROW_SCHEMA_STATEMENTS
+
 DEFAULT_HYD_DB_REL = Path("data/hydrogate_ledger.sqlite3")
 HYD_EDITION_SLOTS: Tuple[str, ...] = ("lexicon", "catalog", "restriction", "telemetry")
 
@@ -117,6 +119,8 @@ def _build_hyd_schema_statements() -> Tuple[str, ...]:
         """,
         "CREATE INDEX IF NOT EXISTS idx_hyd_tel_item ON hyd_telemetry_feed (sluice_id, hyd_sampled_at)",
         "CREATE INDEX IF NOT EXISTS idx_hyd_rest_item ON hyd_restriction_rules (sluice_id, hyd_is_blocked)",
+        # M8 应急借水单：借水单台账、邻渠配额与幂等占用明细。
+        *HYD_BORROW_SCHEMA_STATEMENTS,
     )
 
 
@@ -161,6 +165,9 @@ class IrrigationLedger:
             "restrictions": "hyd_restriction_rules",
             "telemetry_points": "hyd_telemetry_feed",
             "receipts": "hyd_issued_receipts",
+            "borrow_orders": "hyd_borrow_orders",
+            "borrow_quotas": "hyd_borrow_quota",
+            "borrow_reservations": "hyd_borrow_reservations",
         }
         counts: Dict[str, int] = {}
         for label, tbl_name in table_map.items():

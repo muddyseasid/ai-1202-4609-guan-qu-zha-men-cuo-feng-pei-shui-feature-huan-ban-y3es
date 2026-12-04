@@ -33,6 +33,19 @@ HYD_ROUTES: Tuple[Dict[str, str], ...] = (
     {"method": "POST", "path": "/api/v1/breaker/reset", "summary": "重置保护熔断开关"},
     {"method": "GET", "path": "/api/v1/receipts/<receipt_id>", "summary": "核验历史回执是否仍与在线世代一致"},
     {"method": "POST", "path": "/api/v1/receipts/<receipt_id>/feedback", "summary": "提交绑定回执的业务反馈（陈旧回执返回 409）"},
+    {"method": "POST", "path": "/api/v1/borrow/orders", "summary": "从配水推荐接口签发应急借水单（application_id 幂等重试）"},
+    {"method": "GET", "path": "/api/v1/borrow/orders", "summary": "列出应急借水单台账"},
+    {"method": "GET", "path": "/api/v1/borrow/orders/<application_id>", "summary": "按申请单号或借水单编号回读应急借水单"},
+    {"method": "POST", "path": "/api/v1/borrow/orders/<application_id>/retry", "summary": "超时后显式重试同一份借水申请（幂等，不重复占配额）"},
+    {"method": "POST", "path": "/api/v1/borrow/quotas", "summary": "登记邻渠下一班轮灌可出借配额（水量/闸口数）"},
+    {"method": "GET", "path": "/api/v1/borrow/quotas", "summary": "查询邻渠可出借配额与已占用量"},
+    {"method": "POST", "path": "/api/v1/borrow-orders", "summary": "应急借水单签发（短路径别名，幂等）"},
+    {"method": "GET", "path": "/api/v1/borrow-orders", "summary": "列出应急借水单（短路径别名）"},
+    {"method": "GET", "path": "/api/v1/borrow-orders/<application_id>", "summary": "回读应急借水单（短路径别名）"},
+    {"method": "POST", "path": "/api/v1/emergency-borrow", "summary": "应急借水签发（业务路径别名）"},
+    {"method": "POST", "path": "/api/v1/emergency-borrow-orders", "summary": "应急借水单签发（业务路径别名）"},
+    {"method": "GET", "path": "/api/v1/emergency-borrow-orders", "summary": "列出应急借水单（业务路径别名）"},
+    {"method": "POST", "path": "/api/v1/water-borrow/orders", "summary": "应急借水单签发（water-borrow 别名）"},
 )
 
 
@@ -130,6 +143,50 @@ class SluiceGateRequestHandler(BaseHTTPRequestHandler):
                 {"sluices": self._pipe.list_hyd_catalog_items()},
             )
             return
+
+        if route in ("/api/v1/borrow/quotas", "/api/v1/borrow-quotas"):
+            self._send_hyd_json(
+                HTTPStatus.OK,
+                {"quotas": self._pipe.list_hyd_borrow_quotas()},
+            )
+            return
+
+        if route in (
+            "/api/v1/borrow/orders",
+            "/api/v1/borrow-orders",
+            "/api/v1/emergency-borrow-orders",
+            "/api/v1/water-borrow/orders",
+            "/api/v1/loan/orders",
+        ):
+            try:
+                limit = max(1, min(200, int(qs.get("limit", ["20"])[0])))
+            except ValueError:
+                limit = 20
+            self._send_hyd_json(
+                HTTPStatus.OK,
+                {"orders": self._pipe.list_hyd_borrow_orders(limit)},
+            )
+            return
+
+        for hyd_prefix in (
+            "/api/v1/borrow/orders/",
+            "/api/v1/borrow-orders/",
+            "/api/v1/emergency-borrow-orders/",
+            "/api/v1/water-borrow/orders/",
+            "/api/v1/loan/orders/",
+        ):
+            if route.startswith(hyd_prefix):
+                key = urllib.parse.unquote(route[len(hyd_prefix):])
+                if "/" not in key and key:
+                    order = self._pipe.get_hyd_borrow_order(key)
+                    if order is None:
+                        self._send_hyd_json(
+                            HTTPStatus.NOT_FOUND,
+                            {"error": "HYD_BORROW_ORDER_NOT_FOUND", "application_id": key},
+                        )
+                    else:
+                        self._send_hyd_json(HTTPStatus.OK, order)
+                    return
 
         if route == "/api/v1/sluices":
             q_text = qs.get("q", qs.get("query", [""]))[0]
@@ -256,6 +313,44 @@ class SluiceGateRequestHandler(BaseHTTPRequestHandler):
                 self._send_hyd_json(HTTPStatus.OK, res)
                 return
 
+            if route in ("/api/v1/borrow/quotas", "/api/v1/borrow-quotas"):
+                res = self._pipe.upsert_hyd_borrow_quota(body, at=at)
+                self._send_hyd_json(HTTPStatus.OK, res)
+                return
+
+            for hyd_retry_prefix in (
+                "/api/v1/borrow/orders/",
+                "/api/v1/borrow-orders/",
+                "/api/v1/emergency-borrow-orders/",
+                "/api/v1/water-borrow/orders/",
+            ):
+                if route.startswith(hyd_retry_prefix) and route.endswith("/retry"):
+                    retry_key = urllib.parse.unquote(route[len(hyd_retry_prefix):-len("/retry")])
+                    if self._pipe.get_hyd_borrow_order(retry_key) is None:
+                        self._send_hyd_json(
+                            HTTPStatus.NOT_FOUND,
+                            {"error": "HYD_BORROW_ORDER_NOT_FOUND", "application_id": retry_key},
+                        )
+                    else:
+                        res = self._pipe.retry_hyd_borrow_order(retry_key)
+                        self._send_hyd_json(HTTPStatus.OK, res)
+                    return
+
+            if route in (
+                "/api/v1/borrow/orders",
+                "/api/v1/borrow-orders",
+                "/api/v1/emergency-borrow",
+                "/api/v1/emergency-borrow-orders",
+                "/api/v1/borrow",
+                "/api/v1/borrow/issue",
+                "/api/v1/water-borrow",
+                "/api/v1/water-borrow/orders",
+                "/api/v1/loan/orders",
+            ):
+                res = self._pipe.issue_hyd_borrow_order(body)
+                self._send_hyd_json(HTTPStatus.OK, res)
+                return
+
             if route.startswith("/api/v1/receipts/") and route.endswith("/feedback"):
                 rid = urllib.parse.unquote(route[len("/api/v1/receipts/"):-len("/feedback")])
                 res = self._pipe.submit_hyd_feedback(
@@ -282,6 +377,11 @@ class SluiceGateRequestHandler(BaseHTTPRequestHandler):
             )
         except (ValueError, KeyError, TypeError) as exc:
             self._send_hyd_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+        except Exception as exc:  # noqa: BLE001 - 保证 JSON 错误响应而非断连
+            self._send_hyd_json(
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+                {"error": "HYD_INTERNAL_ERROR", "detail": str(exc)},
+            )
 
 
 def create_hyd_http_server(host: str, port: int, pipeline: SluicePlanPipeline) -> SluiceGateHttpServer:

@@ -14,6 +14,7 @@ from hydrogate.gate_recall.service import SluiceGateRecallService
 from hydrogate.flow_feature_bridge.service import SluiceGateTelemetryService
 from hydrogate.irrigation_scorer.service import SluiceGateRankerService
 from hydrogate.dispatch_voucher.service import SluiceGateAuditService, SluiceGateStaleReceiptError
+from hydrogate.emergency_borrow.service import EmergencyBorrowService
 
 
 class SluicePlanPipeline:
@@ -30,6 +31,8 @@ class SluicePlanPipeline:
         self.hyd_telemetry = SluiceGateTelemetryService(conn)
         self.hyd_ranker = SluiceGateRankerService(conn)
         self.hyd_audit = SluiceGateAuditService(conn)
+        # M8 应急借水单：复用本管道的配水推荐接口作为推荐来源（同线程 RLock 可重入）。
+        self.hyd_borrow = EmergencyBorrowService(conn, recommender=self.execute_hyd_query)
 
     def read_hyd_status(self) -> Dict[str, Any]:
         """汇总数据库模式、表记录数、四维世代与熔断状态。"""
@@ -186,6 +189,56 @@ class SluicePlanPipeline:
     def submit_hyd_feedback(self, receipt_id: str, note: str, at: str) -> Dict[str, Any]:
         with self.hyd_lock:
             return self.hyd_audit.submit_hyd_feedback(receipt_id, note, at)
+
+    # ---- M8 应急借水单 ----------------------------------------------------
+
+    def issue_hyd_borrow_order(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """从现有配水推荐接口签发应急借水单（申请单号幂等，重试不重复占配额）。"""
+        with self.hyd_lock:
+            return self.hyd_borrow.issue_hyd_borrow_order(payload)
+
+    def submit_hyd_borrow_application(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """提交应急借水申请；超时后以同一 ``application_id`` 重试即返回原单。"""
+        return self.issue_hyd_borrow_order(payload)
+
+    def create_hyd_emergency_borrow(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        return self.issue_hyd_borrow_order(payload)
+
+    def borrow_emergency_water(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        return self.issue_hyd_borrow_order(payload)
+
+    def get_hyd_borrow_order(self, lookup_key: str) -> Optional[Dict[str, Any]]:
+        with self.hyd_lock:
+            return self.hyd_borrow.get_hyd_borrow_order(lookup_key)
+
+    def retry_hyd_borrow_order(self, application_id: str) -> Dict[str, Any]:
+        """显式重试同一份借水申请（超时重投），幂等返回原单。"""
+        with self.hyd_lock:
+            return self.hyd_borrow.replay_hyd_borrow_order(application_id)
+
+    def list_hyd_borrow_orders(self, limit: int = 20) -> List[Dict[str, Any]]:
+        with self.hyd_lock:
+            return self.hyd_borrow.list_hyd_borrow_orders(limit)
+
+    def upsert_hyd_borrow_quota(self, payload: Dict[str, Any], at: str) -> Dict[str, Any]:
+        with self.hyd_lock:
+            return self.hyd_borrow.upsert_hyd_borrow_quota(payload, at)
+
+    def list_hyd_borrow_quotas(self) -> List[Dict[str, Any]]:
+        with self.hyd_lock:
+            return self.hyd_borrow.list_hyd_borrow_quotas()
+
+    # 方法别名：兼容不同调用方的命名习惯，全部落到同一幂等实现。
+    issue_emergency_borrow_order = issue_hyd_borrow_order
+    issue_borrow_order = issue_hyd_borrow_order
+    create_borrow_order = issue_hyd_borrow_order
+    submit_borrow_order = issue_hyd_borrow_order
+    borrow_water = issue_hyd_borrow_order
+    emergency_borrow = issue_hyd_borrow_order
+    get_borrow_order = get_hyd_borrow_order
+    list_borrow_orders = list_hyd_borrow_orders
+    upsert_borrow_quota = upsert_hyd_borrow_quota
+    list_borrow_quotas = list_hyd_borrow_quotas
 
 
 SluiceGatePipelineConflictError = SluiceGateCatalogConflictError
